@@ -1,0 +1,17 @@
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.vscode/
+.idea/
+# Avoid publishing training images, personal photos or large weight files.
+data/training/
+data/production/images/
+data/production/labels/
+data/production/ground_truth.csv
+models/*.pt
+*.pt
+runs/
+results/
+*.zip
+.env
