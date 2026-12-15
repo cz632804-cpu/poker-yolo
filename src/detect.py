@@ -2,33 +2,76 @@
 import argparse
 import json
 from pathlib import Path
-from ultralytics import YOLO
-from src.poker_rules import evaluate_five
+from datetime import datetime
+from tempfile import mkdtemp
+from src.postprocess import hand_for, postprocess
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def infer(model_path: Path, image_path: Path, conf: float = 0.4) -> dict:
+def new_run(parent: Path):
+    parent.mkdir(parents=True, exist_ok=True)
+    return Path(mkdtemp(prefix=datetime.now().strftime("%Y%m%d_%H%M%S_"), dir=parent))
+
+
+def save_json(path, data):
+    path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def save_image(path, result, processed=None):
+    import cv2
+    if processed is None:
+        image = result.plot()
+    else:
+        image = result.orig_img.copy()
+        for box in processed["predictions"]:
+            x, y, right, bottom = map(round, box["bbox_xyxy"])
+            cv2.rectangle(image, (x, y), (right, bottom), (30, 180, 30), 2)
+            label = f"{box['card']} {box['confidence']:.2f}"
+            origin = (x, max(14, y - 5))
+            for color, thickness in [((0, 0, 0), 3), ((255, 255, 255), 1)]:
+                cv2.putText(image, label, origin, cv2.FONT_HERSHEY_SIMPLEX, 0.48,
+                            color, thickness, cv2.LINE_AA)
+    ok, encoded = cv2.imencode(".jpg", image)
+    if not ok:
+        raise OSError(f"Cannot encode {path}")
+    path.write_bytes(encoded.tobytes())
+
+
+def load_model(model_path: Path):
     if not model_path.is_file():
         raise FileNotFoundError(f"Trained card model missing: {model_path}")
+    from ultralytics import YOLO
+    return YOLO(str(model_path))
+
+
+def infer(model_path: Path, image_path: Path, conf: float = 0.4, *, model=None):
     if not image_path.is_file():
         raise FileNotFoundError(f"Image missing: {image_path}")
-    model = YOLO(str(model_path))
+    if model is None:
+        model = load_model(model_path)
     result = model.predict(source=str(image_path), conf=conf, verbose=False)[0]
+    predictions = extract_boxes(result)
+
+    def predict_crop(crop, x, y):
+        review = model.predict(source=crop, conf=conf, verbose=False)[0]
+        return extract_boxes(review, x, y)
+
+    processed = postprocess(result.orig_img, predictions, predict_crop)
+    return {"image": image_path.name, "model": str(model_path.resolve()),
+            "parameters": {"conf": conf, "verbose": False},
+            "predictions": predictions, "hand": hand_for(predictions),
+            "postprocessed": processed}, result
+
+
+def extract_boxes(result, x=0, y=0):
     predictions = []
     for box in result.boxes:
         cls_id = int(box.cls.item())
-        predictions.append({"card": result.names[cls_id], "confidence": round(float(box.conf.item()), 4),
-                            "bbox_xyxy": [round(x, 2) for x in box.xyxy[0].tolist()]})
-    # Detection may include duplicate predictions or partial cards; never silently guess poker hands.
-    cards = [p["card"] for p in predictions]
-    hand = None
-    if len(cards) == 5:
-        try:
-            hand = evaluate_five(cards)
-        except ValueError:
-            pass
-    return {"image": image_path.name, "predictions": predictions, "hand": hand}, result
+        predictions.append({"card": result.names[cls_id], "class_id": cls_id,
+                            "confidence": float(box.conf.item()),
+                            "bbox_xyxy": [v + offset for v, offset in zip(box.xyxy[0].tolist(), (x, y, x, y))]})
+    return predictions
 
 
 def main():
@@ -38,10 +81,11 @@ def main():
     p.add_argument("--conf", type=float, default=0.4)
     args = p.parse_args()
     report, result = infer(args.model, args.image, args.conf)
-    target = ROOT / "results" / (args.image.stem + "_detected.jpg")
-    target.parent.mkdir(parents=True, exist_ok=True)
-    import cv2
-    cv2.imwrite(str(target), result.plot())
+    run = new_run(ROOT / "results" / "detect")
+    target = run / (args.image.stem + "_detected.jpg")
+    save_json(run / "predictions.json", report)
+    save_image(target, result)
+    save_image(run / "postprocessed.jpg", result, report["postprocessed"])
     print(json.dumps(report, ensure_ascii=False, indent=2))
     print("Annotated image:", target)
 

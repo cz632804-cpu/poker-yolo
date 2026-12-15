@@ -1,3 +1,4 @@
-filename,cards
-photo001.jpg,AS KH QD JC 10S
-photo002.jpg,2S 2H 4D 7C 9S
+filename,cards,complete
+test_01.jpg,8H 9H 10H JH QH,true
+test_02.jpg,AS KS,true
+test_03.jpg,10C 9C 8C 7C 6C,true

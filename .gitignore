@@ -15,3 +15,6 @@ runs/
 results/
 *.zip
 .env
+
+data/public/images/
+data/public/ground_truth.csv
