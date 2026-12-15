@@ -1,51 +1,348 @@
-# Poker YOLO — Reconnaissance de cartes et de mains de poker
+# Poker YOLO — Reconnaissance automatique des cartes à jouer
 
-Projet de vision par ordinateur (EPF) : reconnaissance des cartes (52 classes), interprétation des mains de cinq cartes et évaluation sur des photos indépendantes. **Code de démarrage : aucun résultat d'entraînement n'est revendiqué.**
+Mini-projet de Vision par Ordinateur — EPF, année 2026–2027.
 
-## Données
+**Objectif :** développer un système capable de détecter et reconnaître les 52 cartes d'un jeu standard avec YOLO11, puis d'identifier les combinaisons de poker à partir de cinq cartes.
 
-Dataset candidat : [Playing Cards — Augmented Startups (Roboflow Universe)](https://universe.roboflow.com/augmented-startups/playing-cards-ow27d/dataset/4), licence affichée *Public Domain* (vérifier les conditions au téléchargement). Exportez en **YOLOv8 / Ultralytics** et décompressez sous `data/training/` avec `data.yaml`, `train/`, `valid/` (ou `val/`) et éventuellement `test/`. Vérifiez les chemins absolus/fictifs éventuellement inscrits dans `data.yaml` : `path` doit pointer sur le dossier local du dataset et `train`/`val` vers les répertoires d'images existants. Ne commitez pas les images.
+**Problématique :** Peut-on reconnaître automatiquement des cartes à jouer et analyser une main de poker sur des images jamais vues par le modèle ?
 
-Le **jeu de production** doit être indépendant : photos prises séparément, sans mélanger les images de la même séance entre entraînement et production. Complétez `data/production/ground_truth.csv` sur le modèle `ground_truth.example.csv` et stockez les photos correspondantes dans `data/production/images/`. **Ne pas utiliser les photos de production pour entraîner ou régler les hyperparamètres.** Vérifiez les licences et droits à l'image.
+## 1. Technologies utilisées
 
-## Environnement Windows — Python 3.14 / RTX 4060
+- Python 3.14 (environnement de développement initial)
+- Ultralytics YOLO11n
+- PyTorch
+- OpenCV
+- NumPy
+- PyYAML
+- Git et GitHub
 
-Dans `E:\poker-yolo`, l'environnement `.venv` est déjà créé. À partir du terminal VS Code :
+Le projet peut fonctionner sur CPU. Un GPU NVIDIA compatible CUDA est recommandé pour l'entraînement.
 
-```powershell
-.\.venv\Scripts\python.exe -m pip install --no-cache-dir -r requirements.txt
-.\.venv\Scripts\python.exe -m unittest discover -s tests -v
+## 2. Organisation du projet
+
+```text
+poker-yolo/
+├── data/
+│   ├── training/             # Dataset public Roboflow
+│   └── production/           # Données de test indépendantes
+├── models/                   # Poids des modèles
+├── src/
+│   ├── train.py              # Entraînement YOLO
+│   ├── detect.py             # Détection des cartes
+│   ├── poker_rules.py        # Analyse des mains de poker
+│   ├── evaluate.py           # Évaluation sur données indépendantes
+│   └── check_dataset.py      # Vérification du dataset
+├── tests/
+│   └── test_poker_rules.py
+├── requirements.txt
+├── .gitignore
+└── README.md
 ```
 
-Pour PyTorch CUDA, utilisez la version CUDA PyTorch déjà installée et vérifiée (`torch.cuda.is_available()` est `True`).
+## 3. Installation
 
-## Commandes
+### 3.1 Cloner le projet
 
-```powershell
-# Vérifier le format et les chemins du jeu de données
-.\.venv\Scripts\python.exe -m src.check_dataset
-
-# Entraîner sur GPU (les résultats vont dans runs/)
-.\.venv\Scripts\python.exe -m src.train --epochs 50 --batch 8
-
-# Détecter une image (remplacer le chemin des poids et de l'image)
-.\.venv\Scripts\python.exe -m src.detect --model runs/cards/weights/best.pt --image data/production/images/photo001.jpg
-
-# Évaluation transparente sur photos indépendantes
-Copy-Item data/production/ground_truth.example.csv data/production/ground_truth.csv
-# Éditer le CSV avec les vraies réponses puis :
-.\.venv\Scripts\python.exe -m src.evaluate --model runs/cards/weights/best.pt
+```bash
+git clone https://github.com/cz632804-cpu/poker-yolo.git
+cd poker-yolo
 ```
 
-Attention : Ultralytics peut créer `runs/cards2/`, `runs/cards3/` ... au fil des entraînements ; adaptez le chemin de `best.pt`. Le script de détection ne peut analyser une main que s'il détecte **exactement cinq cartes distinctes** et reconnaît des étiquettes comme `AS`, `10D`, `KH`. Contrôlez les noms réels des 52 classes dans `data.yaml`.
+### 3.2 Créer un environnement virtuel
 
-## Métriques et limites
+Sous Windows :
 
-- Métriques d'entraînement/validation : mAP50, precision, recall produits par Ultralytics (sur le dataset public).
-- Métriques indépendantes : **exact card-set accuracy** et **five-card hand accuracy** sur le CSV de photos de production, plus les erreurs individuelles.
-- Ces métriques sont par image ; elles ne sont **pas** des métriques de localisation (IoU/mAP de production). Une évaluation d'objets complète nécessitera des annotations `bbox` manuelles indépendantes pour calculer précision, rappel et mAP sur la production.
-- Analyser éclairage, occlusion, reflets, orientation et distribution des prises de vue.
+```bash
+python -m venv .venv
+```
 
-## GitHub
+Installer les dépendances :
 
-Le fichier `.gitignore` exclut les modèles, photos, exports, résultats et environnements. Vérifiez `git status` avant tout `git push`. Pour partager un modèle, utilisez un lien de stockage autorisé ou une release, sans publier de photos personnelles.
+```bash
+.venv/Scripts/python.exe -m pip install -r requirements.txt
+```
+
+Chaque membre du groupe doit créer son propre environnement virtuel.
+
+Le dossier `.venv/` n'est pas partagé sur GitHub.
+
+### 3.3 Utilisation du GPU
+
+Pour entraîner YOLO sur GPU NVIDIA, installer une version de PyTorch compatible avec la configuration CUDA de l'ordinateur.
+
+Installation utilisée sur la machine de développement initiale :
+
+```bash
+.venv/Scripts/python.exe -m pip install torch torchvision --index-url https://download.pytorch.org/whl/cu130
+```
+
+Vérifier la disponibilité du GPU :
+
+```bash
+.venv/Scripts/python.exe -c "import torch; print(torch.cuda.is_available())"
+```
+
+`True` indique que CUDA est accessible à PyTorch.
+
+Les autres membres peuvent utiliser une version compatible avec leur propre ordinateur.
+
+## 4. Dataset d'entraînement
+
+Nous utilisons le dataset public suivant :
+
+**Playing Cards — Augmented Startups (Roboflow Universe)**
+
+https://universe.roboflow.com/augmented-startups/playing-cards-ow27d/dataset/4
+
+- Version : v4
+- Format : YOLOv8 Object Detection
+- Nombre de classes : 52
+- Images locales recensées : 24 233
+- Entraînement : 21 203 images
+- Validation : 2 020 images
+- Test public : 1 010 images
+
+Les droits de réutilisation et les conditions du dataset doivent être vérifiés avant toute redistribution.
+
+### 4.1 Télécharger le dataset
+
+1. Ouvrir le lien Roboflow.
+2. Choisir la version 4.
+3. Cliquer sur **Download Dataset**.
+4. Sélectionner le format **YOLOv8**.
+5. Télécharger le fichier ZIP.
+6. Extraire les fichiers dans `data/training/`.
+
+Structure attendue :
+
+```text
+data/training/
+├── data.yaml
+├── train/
+│   ├── images/
+│   └── labels/
+├── valid/
+│   ├── images/
+│   └── labels/
+└── test/
+    ├── images/
+    └── labels/
+```
+
+### 4.2 Configurer data.yaml
+
+Le fichier `data.yaml` est propre à chaque installation locale.
+
+Adapter le chemin `path` à l'emplacement réel du projet, par exemple :
+
+```yaml
+path: E:/poker-yolo/data/training
+train: train/images
+val: valid/images
+test: test/images
+```
+
+Conserver les 52 noms de classes déjà présents dans le fichier original.
+
+Vérifier ensuite :
+
+```bash
+.venv/Scripts/python.exe -m src.check_dataset
+```
+
+Les trois répertoires d'images doivent être trouvés.
+
+**Important :** le dataset est exclu de GitHub en raison de sa taille. Chaque membre doit télécharger la même version depuis Roboflow.
+
+## 5. Entraînement du modèle
+
+Avant l'entraînement, vérifier que les annotations et la configuration du dataset sont correctes.
+
+### Test rapide du fonctionnement
+
+```bash
+.venv/Scripts/python.exe -m src.train --epochs 1 --batch 8
+```
+
+### Entraînement complet
+
+Exemple de commande, à adapter après les premiers essais :
+
+```bash
+.venv/Scripts/python.exe -m src.train --epochs 50 --batch 8
+```
+
+Le modèle utilisé est YOLO11n, initialisé à partir de poids pré-entraînés.
+
+Les résultats sont enregistrés dans `runs/`, notamment :
+
+```text
+runs/
+└── cards/
+    ├── weights/
+    │   ├── best.pt
+    │   └── last.pt
+    ├── results.csv
+    └── results.png
+```
+
+Le nom du répertoire peut varier si plusieurs entraînements sont lancés.
+
+**Attention :** les poids des modèles ne sont pas inclus dans le dépôt GitHub. Un membre peut entraîner son propre modèle ou récupérer les poids partagés par le groupe.
+
+## 6. Détection des cartes
+
+Une fois un modèle entraîné et ses poids disponibles :
+
+```bash
+.venv/Scripts/python.exe -m src.detect --model runs/cards/weights/best.pt --image data/production/images/photo001.jpg
+```
+
+Le programme détecte les cartes, affiche leurs classes et leurs scores de confiance, puis enregistre une image annotée dans `results/`.
+
+Si exactement cinq cartes sont détectées et que leurs étiquettes sont reconnues, le programme tente également d'identifier la combinaison de poker correspondante.
+
+## 7. Dataset de production et évaluation
+
+Le dataset de production est **strictement indépendant du dataset d'entraînement**.
+
+Il sert à mesurer les performances du modèle dans des conditions réelles, sur des images qu'il n'a jamais vues.
+
+Nous prévoyons de prendre des photographies de cartes à jouer avec un téléphone, en variant :
+
+- L'éclairage
+- L'orientation des cartes
+- La distance de la caméra
+- Les arrière-plans
+- Les chevauchements entre les cartes
+
+Les images de production sont conservées dans :
+
+```text
+data/production/images/
+```
+
+Les réponses correctes sont consignées dans :
+
+```text
+data/production/ground_truth.csv
+```
+
+Un exemple est fourni dans :
+
+```text
+data/production/ground_truth.example.csv
+```
+
+### Lancer l'évaluation
+
+```bash
+.venv/Scripts/python.exe -m src.evaluate --model runs/cards/weights/best.pt
+```
+
+Indicateurs prévus :
+
+- Exactitude de la reconnaissance de l'ensemble des cartes visibles
+- Exactitude de l'identification des combinaisons de cinq cartes
+- Analyse des erreurs de reconnaissance
+
+Les mesures de précision, rappel et mAP sur les données de production nécessiteraient également des annotations indépendantes des boîtes de détection.
+
+**Règle essentielle :** ne jamais utiliser les photos de production pour entraîner le modèle, choisir des hyperparamètres ou sélectionner le meilleur modèle.
+
+Les images issues d'une même séance de prise de vue ne doivent pas être réparties entre entraînement et production.
+
+## 8. Partage des fichiers entre membres
+
+Pour éviter de surcharger le dépôt GitHub :
+
+| Élément | Où le récupérer ? |
+|---|---|
+| Code Python | GitHub |
+| Environnement Python | Création locale avec `venv` |
+| Dépendances | `requirements.txt` |
+| Dataset d'entraînement | Roboflow, version 4 |
+| Poids `best.pt` | Partage par le groupe après entraînement |
+| Images de production | Dossier partagé du groupe |
+| Résultats expérimentaux | À documenter et partager après les tests |
+
+Les poids peuvent être distribués par GitHub Releases ou par un espace de stockage partagé. Le lien sera ajouté lorsque le modèle sera disponible.
+
+Ne pas publier de clés API, de données personnelles ou de photos de personnes identifiables sans consentement.
+
+## 9. Travail collaboratif avec Git
+
+La branche `main` contient la version stable du projet.
+
+Chaque fonctionnalité peut être développée sur une branche dédiée :
+
+```text
+main
+├── feat/yolo-training
+├── feat/card-detection
+├── feat/poker-rules
+└── feat/evaluation
+```
+
+Exemple :
+
+```bash
+git switch main
+git pull origin main
+git switch -c feat/card-detection
+```
+
+Après modification :
+
+```bash
+git add .
+git commit -m "feat: improve card detection"
+git push -u origin feat/card-detection
+```
+
+Créer ensuite une Pull Request vers `main`.
+
+Avant chaque commit, vérifier :
+
+```bash
+git status
+```
+
+Les datasets, environnements virtuels, poids de modèles et résultats volumineux ne doivent pas être ajoutés au dépôt.
+
+## 10. Tests
+
+Les règles de poker disposent de tests unitaires :
+
+```bash
+.venv/Scripts/python.exe -m unittest discover -s tests -v
+```
+
+Ces tests vérifient la logique de classification des mains, indépendamment de la qualité des prédictions de YOLO.
+
+## 11. État d'avancement
+
+- [x] Création du projet et du dépôt GitHub
+- [x] Configuration de l'environnement Python et CUDA sur la machine initiale
+- [x] Téléchargement et vérification des chemins du dataset
+- [x] Création de la structure du code
+- [ ] Vérification complète des annotations
+- [ ] Entraînement et comparaison des modèles
+- [ ] Préparation du dataset de production indépendant
+- [ ] Évaluation quantitative
+- [ ] Analyse critique des erreurs
+- [ ] Démonstration et présentation finale
+
+Les fonctionnalités présentes dans le code constituent une base de développement. Les performances réelles ne sont pas encore établies.
+
+## 12. Présentation finale
+
+Module : **MSMIN5IN58 — Vision par Ordinateur**
+
+Date : **5 janvier 2027**
+
+Format : **10 minutes de présentation + 5 minutes de questions**.
+
+Livrables : code Python et présentation.
+
+Le projet devra présenter la problématique, les données, la méthodologie, les résultats obtenus sur des données indépendantes et une analyse critique des limites du modèle.
