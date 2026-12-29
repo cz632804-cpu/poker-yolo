@@ -1,4 +1,4 @@
-"""Conservative pairing for isolated, upright, light cards on darker backgrounds."""
+"""Pair isolated card corners and check opposite patches on overlapping cards."""
 from src.poker_rules import evaluate_five
 
 
@@ -51,7 +51,7 @@ def corners(boxes, region):
     return found
 
 
-def postprocess(image, boxes, predict_crop):
+def postprocess(image, boxes, predict_crop, *, review_bottom=False):
     kept = dict(enumerate(boxes))
     decisions = []
     for region in sorted(card_regions(image)):
@@ -88,11 +88,67 @@ def postprocess(image, boxes, predict_crop):
             continue
         if top is not None:
             if boxes[top]["card"] != first["card"]:
+                # Both crop corners and the original bottom must independently agree.
+                if review_bottom and boxes[bottom]["card"] == first["card"]:
+                    kept[top] = first
+                    del kept[bottom]
+                    decision.update(action="confirm_bottom", crop_index=match["top"])
                 continue
             del kept[bottom]
             decision.update(action="merge_confirmed", kept_index=top)
         else:
             kept[bottom] = first
             decision.update(action="replace_inverted", crop_index=match["top"])
+    protected = {i for decision in decisions for i in decision["raw_indices"].values()}
+    pair_fan(image, kept, decisions, protected)
     predictions = list(kept.values())
     return dict(predictions=predictions, hand=hand_for(predictions), decisions=decisions)
+
+def pair_fan(image, kept, decisions, protected):
+    """Require opposite-looking patches on a connected card surface."""
+    import cv2
+    from collections import Counter
+    from math import hypot
+
+    groups = {}
+    for i, box in kept.items():
+        if i not in protected:
+            groups.setdefault(box["card"], []).append(i)
+    if not any(len(ids) > 1 for ids in groups.values()):
+        return
+    gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+    _, mask = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+    outlines, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    outlines = [c for c in outlines if cv2.contourArea(c) > 1500]
+    pairs = []
+    for ids in groups.values():
+        for i in ids:
+            a, b, c, d = map(round, kept[i]["bbox_xyxy"])
+            x, y = (a+c)/2, (b+d)/2
+            w, h = c-a, d-b
+            if min(w, h) < 10:
+                continue
+            for j in ids:
+                e, f, g, k = map(round, kept[j]["bbox_xyxy"])
+                u, v = (e+g)/2, (f+k)/2
+                if v-y < 2*h or not 2.4 < hypot(u-x, v-y)/hypot(w, h) < 5:
+                    continue
+                if not (0.75 < (g-e)/w < 1.33 and 0.75 < (k-f)/h < 1.33):
+                    continue
+                if not any(all(cv2.pointPolygonTest(poly, (x+t*(u-x), y+t*(v-y)), False) >= 0
+                               for t in (0, .25, .5, .75, 1)) for poly in outlines):
+                    continue
+                patch = gray[b:d, a:c]
+                margin = round(h * 0.2)
+                area = gray[max(0,f-margin):k+margin, max(0,e-margin):g+margin]
+                if area.shape[0] < h or area.shape[1] < w or patch.std() < 25:
+                    continue
+                score = cv2.matchTemplate(area, cv2.flip(patch, -1), cv2.TM_CCOEFF_NORMED).max()
+                if score >= 0.8:
+                    pairs.append((i, j, float(score)))
+    counts = Counter(index for i, j, _ in pairs for index in (i, j))
+    for i, j, score in pairs:
+        if counts[i] == counts[j] == 1:
+            del kept[j]
+            decisions.append(dict(action="merge_rotated", raw_indices=dict(top=i, bottom=j),
+                                  kept_index=i, correlation=score))

@@ -27,6 +27,9 @@ poker-yolo/
 │   └── production/           # Données de test indépendantes
 ├── models/                   # Poids des modèles
 ├── src/
+│   ├── webcam.py             # Caméra et vidéo
+│   ├── tracking.py           # Suivi et votes
+│   ├── postprocess.py        # Association des indices
 │   ├── train.py              # Entraînement YOLO
 │   ├── detect.py             # Détection des cartes
 │   ├── poker_rules.py        # Analyse des mains de poker
@@ -195,12 +198,150 @@ Le nom du répertoire peut varier si plusieurs entraînements sont lancés.
 Une fois un modèle entraîné et ses poids disponibles :
 
 ```bash
-.venv/Scripts/python.exe -m src.detect --model runs/cards/weights/best.pt --image data/production/images/photo001.jpg
+.venv/Scripts/python.exe -m src.detect --model runs/cards/weights/best.pt --image data/production/images/test_01.jpg
 ```
 
 Le programme détecte les cartes, affiche leurs classes et leurs scores de confiance, puis enregistre une image annotée dans `results/`.
 
 Si exactement cinq cartes sont détectées et que leurs étiquettes sont reconnues, le programme tente également d'identifier la combinaison de poker correspondante.
+
+## 6.1 Démonstration avec la webcam
+
+Depuis la racine du projet dans PowerShell, utiliser le Python de la section 3.
+Installer les dépendances de `requirements.txt` avec OpenCV **avec interface graphique**.
+Ultralytics installe aussi NumPy et PyTorch. Pour `--device 0`, vérifier que
+`torch.cuda.is_available()` renvoie `True`. Pour le CPU, utiliser `--device cpu`.
+
+Récupérer auprès du groupe le fichier `best.pt` de la session **cards_30epochs**
+et le placer dans `runs/detect/runs/cards_30epochs/weights/`. Le modèle précédent
+reste dans `runs/cards/weights/`. Aucun jeu de données ni entraînement à lancer pour la webcam.
+
+```powershell
+.\.venv\Scripts\python.exe -m src.webcam --camera 0 --device 0 --conf 0.4 --imgsz 640
+.\.venv\Scripts\python.exe -m src.webcam --camera 1 --model runs/cards/weights/best.pt --device cpu
+.\.venv\Scripts\python.exe -m src.webcam --video ".\demo.mp4" --device 0
+.\.venv\Scripts\python.exe -m src.webcam --video ".\demo.mp4" --headless --max-frames 90 --save-every 15
+```
+
+Remplacer `demo.mp4` par une vidéo locale. Le lecteur traite toutes les images à la vitesse
+de calcul. Sans `--device`, Ultralytics choisit le périphérique. En cas d’échec sous Windows,
+autoriser la caméra pour les applications de bureau, fermer les applications qui la mobilisent
+et essayer l’index 1. Placer la caméra au-dessus d’une surface mate sombre, éclairer uniformément
+et garder les indices visibles. Commencer par cinq cartes séparées.
+
+| Touche dans la fenêtre | Action |
+|---|---|
+| `s` | Sauvegarder la vue brute, la vue annotée et le JSON |
+| `r` | Effacer les pistes et les votes avant la prochaine image |
+| `q` | Quitter et libérer la caméra |
+
+Chaque sauvegarde crée `results/webcam/<identifiant>/` avec `frame.png`, `annotated.png`
+et `predictions.json`. Le JSON contient les prédictions brutes, les décisions dans
+`postprocessed`, les pistes et votes dans `stable`, les paramètres et la date. Le statut
+reste `unverified`. Aucune image enregistrée par défaut. Les FPS mesurent le débit de la boucle.
+La durée en ms couvre l’inférence, le traitement spatial et le suivi, hors capture et affichage.
+
+### Du coin détecté à la main stabilisée
+
+YOLO localise les indices. Les contours des cartes isolées permettent de rapprocher deux
+coins opposés. En cas de conflit, une seconde inférence locale peut confirmer la classe.
+Pour un éventail, deux indices de même classe doivent aussi avoir des dimensions et une
+distance compatibles, une surface reliée, une correspondance unique et une corrélation
+d’au moins 0,80 après rotation de 180°. Aucun tri pour limiter le résultat à cinq cartes.
+
+Le suivi associe les positions une à une et lisse les cadres. Trois votes sur cinq observations
+confirment une classe (confiance minimale 0,40). Deux votes peuvent maintenir une identité
+déjà confirmée si la classe actuelle concorde. Les classes concurrentes au même endroit
+ne reçoivent aucun vote valide. Une absence ne vote pas.
+
+| État | Interprétation |
+|---|---|
+| LIVE | Cinq cartes distinctes confirmées dans cette image |
+| TEMPORARILY LOST | Carte absente, dernière main datée et signalée comme historique |
+| UNCERTAIN | Détection insuffisante ou conflit, aucune main courante |
+| PAUSED | Espace fige ou reprend la vue, les cadres et le résultat |
+| LOCKED | L verrouille ou libère un résultat historique, les cadres restent actuels |
+
+Après une pause de la caméra, le suivi repart à zéro. La vidéo reprend au point d’arrêt.
+R efface aussi le verrouillage. Le JSON sépare les résultats de la trame (`stable`) et la
+copie historique (`locked_snapshot`). Un verrouillage manuel dure jusqu’à L ou R.
+
+```powershell
+.\.venv\Scripts\python.exe -m src.webcam --device 0 --window 5 --quorum 3 --gate 0.9 --max-misses 4 --timeout 0.6 --hold 0.35
+.\.venv\Scripts\python.exe -m src.webcam --device 0 --debug --trace
+```
+
+Le rayon d’association est exprimé en diagonales du cadre. Une piste expire après quatre
+absences ou 0,6 s et l’historique automatique reste visible au maximum 0,35 s.
+Le mode debug affiche les trois étapes. Le mode trace écrit une ligne JSON par image
+traitée dans un nouveau `results/webcam/<id>/frames.jsonl`, sans pixels. Limiter les sessions
+longues avec `--max-frames`. Pour documenter une erreur, figer avec Espace et sauvegarder avec S.
+
+Sur `test_04.jpg`, le modèle à 30 époques a classé le roi de trèfle comme as de trèfle
+(0,543). La fusion concerne les deux coins de l’as visible. Dans la vidéo simulée, les
+classes KC et AC se superposent parfois au même endroit. Les votes ne résolvent pas une
+erreur systématique du modèle. La version avec diagnostic a traité 150 images de caméra
+à 25,34 images/s (12,69 ms de traitement moyen), sans roi détecté ni vérité terrain.
+
+### Stabilisation sur les 52 classes et collecte des incidents
+
+```powershell
+.\.venv\Scripts\python.exe -m src.webcam --device 0 --blur-threshold 25 --switch-margin 0.15 --debug
+.\.venv\Scripts\python.exe -m src.webcam --device 0 --trace --events --event-frames 3 --event-cooldown 2 --event-limit 12 --trace-mb 64
+```
+
+Le score de netteté prend la plus faible variance des dérivées secondes horizontale et
+verticale, puis la médiane des coins détectés. Sans détection, il utilise toute l’image.
+Sous le seuil, les votes sont suspendus et aucune main LIVE ne peut être annoncée.
+Le seuil 25 est une valeur initiale. Vérifier le score sous son éclairage avec `--debug`.
+La valeur 0 désactive le filtre. Le bruit, les contours du décor et le flou local
+peuvent fausser le score.
+
+Trois repères confirmés et uniques permettent d’estimer une translation médiane.
+Les pistes restent associées une à une. Chaque vote valide pèse son score YOLO.
+Un changement de classe exige le quorum et un poids supérieur de 15 % à celui
+du meilleur concurrent. Un désaccord suspend la main courante. Une longue période
+sans vote valide efface les preuves antérieures. En vidéo, si deux coins du recadrage
+confirment le coin inférieur de la carte isolée, cette classe peut remplacer celle du
+coin supérieur. La décision `confirm_bottom` conserve les prédictions sources dans le JSON.
+
+`--trace` seul écrit les données, sans images. **`--events` active aussi la sauvegarde
+locale d’images** pour les changements de classe, pertes, récupérations, doublons,
+changements possibles d’identité et flou. Chaque dossier `events/<id>/` contient
+`event.json`, `frames.jsonl` et les JPEG (grand côté au plus 960 pixels, coordonnées JSON
+dans le repère original). Les incidents sont des indices à vérifier, statut `unverified`.
+Le journal décrit le flux traité, même lorsque la présentation est verrouillée.
+
+- Par défaut, trois images avant et trois après, dans la limite des images disponibles.
+  Le tampon conserve au plus 7 éléments de 1 Mio chacun, rayon maximal 12.
+- Au plus 12 dossiers par session et 2 secondes entre déclenchements. Les événements
+  rapprochés restent dans la trace. La limite de 64 Mio couvre les données écrites par
+  la trace et les clips de cette session, hors captures manuelles et `--save-every`.
+  Les sessions antérieures sont conservées.
+
+#### Essai de stabilité sur une vidéo de développement
+
+Vidéo MJPEG de 120 images à 20 Hz, construite avec les photos 03 et 05, caméra simulée,
+CUDA 0, taille 640, seuil 0,4. Les sorties YOLO brutes sont identiques entre les essais.
+Le comptage LIVE exclut les résultats historiques. Un changement de classe est un changement
+de prédiction sur le même identifiant entre deux images consécutives. On suit aussi les
+changements d’identifiant pour une classe unique dans chacune de ces images.
+
+| Configuration | LIVE | Changements de classe | Changements ID | Images/s hors ligne |
+|---|---:|---:|---:|---:|
+| Avant | 85/120 | 5 | 4 | 29,21 |
+| Après | 87/120 | 1 | 0 | 28,10 |
+| Après avec clips (intervalle 0,4 s) | 87/120 | 1 | 0 | 27,08 |
+
+La seule transition restante correspond au remplacement de la scène à l’image 91.
+Les deux versions retrouvent la main dès la première image nette après une brève
+occultation et à la troisième après une longue absence ou un remplacement.
+Des doublons persistent aux images 14 et 20. Sur une photo séparée de la séquence,
+une traînée horizontale de 9 pixels ou une réduction à 65 % dans un canevas identique
+a suffi à supprimer toutes les détections. Ces constats dépendent de la scène.
+Les 52 classes ont été exercées par des votes synthétiques, sans mesure de précision
+par classe sur caméra réelle. Les rapports locaux figurent sous
+`results/stability/20261229_223545_52fsu73l/` (comparaison CSV et JSON, vidéo et incidents).
 
 ## 7. Dataset de production et évaluation
 
@@ -240,7 +381,7 @@ data/production/ground_truth.example.csv
 .venv/Scripts/python.exe -m src.evaluate --model runs/cards/weights/best.pt
 ```
 
-Indicateurs prévus :
+Indicateurs calculés sur les annotations complètes :
 
 - Exactitude de la reconnaissance de l'ensemble des cartes visibles
 - Exactitude de l'identification des combinaisons de cinq cartes
@@ -312,13 +453,13 @@ Les datasets, environnements virtuels, poids de modèles et résultats volumineu
 
 ## 10. Tests
 
-Les règles de poker disposent de tests unitaires :
+Lancer les tests unitaires sans caméra ni poids :
 
 ```bash
 .venv/Scripts/python.exe -m unittest discover -s tests -v
 ```
 
-Ces tests vérifient la logique de classification des mains, indépendamment de la qualité des prédictions de YOLO.
+Les tests couvrent les mains, les annotations, les doublons, les votes, les changements de carte, les sauvegardes et la libération de la caméra simulée.
 
 ## 11. État d'avancement
 
@@ -333,7 +474,38 @@ Ces tests vérifient la logique de classification des mains, indépendamment de 
 - [ ] Analyse critique des erreurs
 - [ ] Démonstration et présentation finale
 
-Les fonctionnalités présentes dans le code constituent une base de développement. Les performances réelles ne sont pas encore établies.
+### Résultats de développement du 29 décembre 2026
+
+Six photos annotées du groupe dans `data/production/images/`, dont cinq mains de cinq cartes.
+Ces images ont servi au développement. Réserver une nouvelle séance indépendante à la validation finale.
+Pour les essais répétés, placer les images dans `data/public/images/` et utiliser `--split public`.
+Le CSV voisin `ground_truth.csv` contient `filename,cards` avec les cartes séparées par des espaces.
+La colonne facultative `complete` permet d’exclure les annotations partielles avec la valeur `false`.
+
+```powershell
+.\.venv\Scripts\python.exe -m src.evaluate --model runs/detect/runs/cards_30epochs/weights/best.pt --conf 0.4
+```
+
+| Configuration | Ensemble exact | Main correcte | Étiquettes manquantes / en trop |
+|---|---:|---:|---:|
+| 30 époques, sorties brutes | 1/6 | 0/5 | 2 / 12 |
+| 30 époques, contours et réexamen local | 2/6 | 1/5 | 2 / 7 |
+| 30 époques, avec comparaison des coins opposés | 3/6 | 2/5 | 2 / 5 |
+| Ancien modèle, même traitement final | 3/6 | 2/5 | 4 / 2 |
+
+Le gain sur le nouveau modèle vient de `test_05.jpg`. Les images 01, 04 et 06 restent incorrectes.
+Ces nombres mesurent les étiquettes par photo, sans suivi temporel ni mesure de localisation.
+Rapports locaux dans `results/production/` pour les essais `20261229_213310_e0uiy4sc`,
+`20261229_213422_ek4dymbr` et `20261229_214043_q93vn0f9`. Comparer `raw_summary.csv`,
+`summary.csv`, `errors.csv` et `metrics.json`.
+
+Avec le modèle 30 époques, CUDA 0, seuil 0,4 et taille 640, la caméra 0 avec affichage
+a fourni 90 images en 3,82 s (23,57 images/s, traitement moyen 13,95 ms). Aucune main
+validée durant cet essai technique. Une vidéo MJPEG 800 × 600 à 15 images/s a été synthétisée
+à partir des six photos (10 vues légèrement décalées puis 5 images noires par photo).
+Lecture sans fenêtre ni sauvegarde à 51,47 images/s, avec une main affichée sur 13 des 90 images.
+Ce débit hors ligne dépend du contenu et du matériel. La fréquence d’affichage d’une main
+ne mesure pas son exactitude. Les deux essais incluent la première inférence et excluent le chargement du modèle.
 
 ## 12. Présentation finale
 

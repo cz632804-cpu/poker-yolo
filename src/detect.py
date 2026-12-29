@@ -50,16 +50,21 @@ def infer(model_path: Path, image_path: Path, conf: float = 0.4, *, model=None):
         raise FileNotFoundError(f"Image missing: {image_path}")
     if model is None:
         model = load_model(model_path)
-    result = model.predict(source=str(image_path), conf=conf, verbose=False)[0]
+    return predict_frame(model, str(image_path), model_path, conf, name=image_path.name)
+
+
+def predict_frame(model, source, model_path, conf, *, name="frame", review_bottom=False, **options):
+    params = dict(conf=conf, verbose=False, **options)
+    result = model.predict(source=source, **params)[0]
     predictions = extract_boxes(result)
 
     def predict_crop(crop, x, y):
-        review = model.predict(source=crop, conf=conf, verbose=False)[0]
+        review = model.predict(source=crop, **params)[0]
         return extract_boxes(review, x, y)
 
-    processed = postprocess(result.orig_img, predictions, predict_crop)
-    return {"image": image_path.name, "model": str(model_path.resolve()),
-            "parameters": {"conf": conf, "verbose": False},
+    processed = postprocess(result.orig_img, predictions, predict_crop, review_bottom=review_bottom)
+    return {"image": name, "model": str(model_path.resolve()),
+            "parameters": params,
             "predictions": predictions, "hand": hand_for(predictions),
             "postprocessed": processed}, result
 
