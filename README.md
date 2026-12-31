@@ -6,6 +6,8 @@ Mini-projet de Vision par Ordinateur — EPF, année 2026–2027.
 
 **Problématique :** Peut-on reconnaître automatiquement des cartes à jouer et analyser une main de poker sur des images jamais vues par le modèle ?
 
+[Résultats finaux et protocole](#7-résultats-finaux-et-évaluation) · [Webcam](#61-démonstration-avec-la-webcam) · [Tests](#10-tests)
+
 ## 1. Technologies utilisées
 
 - Python 3.14 (environnement de développement initial)
@@ -24,7 +26,7 @@ Le projet peut fonctionner sur CPU. Un GPU NVIDIA compatible CUDA est recommand�
 poker-yolo/
 ├── data/
 │   ├── training/             # Dataset public Roboflow
-│   └── production/           # Données de test indépendantes
+│   └── production/           # Anciennes photos de développement
 ├── models/                   # Poids des modèles
 ├── src/
 │   ├── webcam.py             # Caméra et vidéo
@@ -205,7 +207,7 @@ Le programme détecte les cartes, affiche leurs classes et leurs scores de confi
 
 Si exactement cinq cartes sont détectées et que leurs étiquettes sont reconnues, le programme tente également d'identifier la combinaison de poker correspondante.
 
-## 6.1 Démonstration avec la webcam
+### 6.1 Démonstration avec la webcam
 
 Depuis la racine du projet dans PowerShell, utiliser le Python de la section 3.
 Installer les dépendances de `requirements.txt` avec OpenCV **avec interface graphique**.
@@ -277,10 +279,10 @@ Le mode debug affiche les trois étapes. Le mode trace écrit une ligne JSON par
 traitée dans un nouveau `results/webcam/<id>/frames.jsonl`, sans pixels. Limiter les sessions
 longues avec `--max-frames`. Pour documenter une erreur, figer avec Espace et sauvegarder avec S.
 
-Sur `test_04.jpg`, le modèle à 30 époques a classé le roi de trèfle comme as de trèfle
+Lors des essais préliminaires sur `test_04.jpg`, le modèle à 30 époques a classé le roi de trèfle comme as de trèfle
 (0,543). La fusion concerne les deux coins de l’as visible. Dans la vidéo simulée, les
 classes KC et AC se superposent parfois au même endroit. Les votes ne résolvent pas une
-erreur systématique du modèle. La version avec diagnostic a traité 150 images de caméra
+erreur systématique du modèle. Une version antérieure avec diagnostic a traité 150 images de caméra
 à 25,34 images/s (12,69 ms de traitement moyen), sans roi détecté ni vérité terrain.
 
 ### Stabilisation sur les 52 classes et collecte des incidents
@@ -343,55 +345,61 @@ Les 52 classes ont été exercées par des votes synthétiques, sans mesure de p
 par classe sur caméra réelle. Les rapports locaux figurent sous
 `results/stability/20261229_223545_52fsu73l/` (comparaison CSV et JSON, vidéo et incidents).
 
-## 7. Dataset de production et évaluation
+## 7. Résultats finaux et évaluation
 
-Le dataset de production est **strictement indépendant du dataset d'entraînement**.
+Le modèle YOLO11n de la session `cards_30epochs` a été évalué au seuil de confiance 0,40.
+Chaque photo contient cinq cartes. Une main est correcte si sa catégorie de poker est correcte.
+La correspondance exacte exige les cinq cartes attendues sans doublon ni carte supplémentaire.
 
-Il sert à mesurer les performances du modèle dans des conditions réelles, sur des images qu'il n'a jamais vues.
+| Série du 30 décembre 2026 | Ensemble exact | Main correcte | Étiquettes manquantes / en trop |
+|---|---:|---:|---:|
+| Régression de développement (`data/final_test_20261230`) | 6/6 | 6/6 | 0 / 0 |
+| Test indépendant (`data/holdout_20261230`) | **4/6 (66,7 %)** | **4/6 (66,7 %)** | 3 / 3 |
 
-Nous prévoyons de prendre des photographies de cartes à jouer avec un téléphone, en variant :
+Les six premières photos ont servi à corriger le regroupement des coins sur des cartes
+juxtaposées ou tournées. Leur score mesure la régression sur des exemples connus.
+Les six autres photos proviennent d’une séance distincte, sans ajustement sur leurs réponses.
+Ce petit échantillon limite la portée du résultat. Les rapports locaux correspondants sont
+`results/production/20261230_213808_mv3cinhx` et `results/production/20261230_221233_18phqnef`.
 
-- L'éclairage
-- L'orientation des cartes
-- La distance de la caméra
-- Les arrière-plans
-- Les chevauchements entre les cartes
+### Trois erreurs de classification sur le test indépendant
 
-Les images de production sont conservées dans :
+| Photo | Carte réelle → prédiction | Conséquence |
+|---|---|---|
+| holdout_01 | Q♦ → 9♦ (QD → 9D) | Deux 9♦ prédits, main indisponible |
+| holdout_04 | J♣ → J♠ (JC → JS) | Confusion de couleur |
+| holdout_04 | Q♠ → 9♠ (QS → 9S) | Une paire annoncée au lieu de deux |
 
-```text
-data/production/images/
+Les trois substitutions sont visibles dans les sorties YOLO avant regroupement.
+Au seuil retenu, aucune des trois classes attendues ne figurait parmi les prédictions de la photo concernée.
+Le post-traitement a réduit les étiquettes en trop de 33 à 3. Ces décomptes comparent
+les listes de cartes, sans mesurer la localisation des boîtes.
+
+### Débit de la webcam
+
+L’essai final avec affichage et trace a traité 150 images en 8,31 s, soit **18,04 FPS**
+(caméra 0, CUDA 0, taille 640, traitement moyen 33,03 ms hors acquisition et affichage).
+Aucune main stable n’a été affichée pendant cet essai sans vérité terrain.
+Le débit renseigne sur le fonctionnement de la boucle. L’exactitude en vidéo reste à mesurer.
+
+### Reproduire les évaluations sous PowerShell
+
+Les photos privées et les poids restent locaux. Avec les fichiers du groupe, exécuter
+depuis la racine du dépôt les commandes suivantes, d’abord pour la régression puis pour le test indépendant.
+
+```powershell
+$model = "runs/detect/runs/cards_30epochs/weights/best.pt"
+.\.venv\Scripts\python.exe -m src.evaluate --model $model --images data/final_test_20261230/images --csv data/final_test_20261230/ground_truth.csv --conf 0.4
+.\.venv\Scripts\python.exe -m src.evaluate --model $model --images data/holdout_20261230/images --csv data/holdout_20261230/ground_truth.csv --conf 0.4
 ```
 
-Les réponses correctes sont consignées dans :
-
-```text
-data/production/ground_truth.csv
-```
-
-Un exemple est fourni dans :
-
-```text
-data/production/ground_truth.example.csv
-```
-
-### Lancer l'évaluation
-
-```bash
-.venv/Scripts/python.exe -m src.evaluate --model runs/cards/weights/best.pt
-```
-
-Indicateurs calculés sur les annotations complètes :
-
-- Exactitude de la reconnaissance de l'ensemble des cartes visibles
-- Exactitude de l'identification des combinaisons de cinq cartes
-- Analyse des erreurs de reconnaissance
-
-Les mesures de précision, rappel et mAP sur les données de production nécessiteraient également des annotations indépendantes des boîtes de détection.
-
-**Règle essentielle :** ne jamais utiliser les photos de production pour entraîner le modèle, choisir des hyperparamètres ou sélectionner le meilleur modèle.
-
-Les images issues d'une même séance de prise de vue ne doivent pas être réparties entre entraînement et production.
+Chaque exécution crée un répertoire distinct sous `results/production/`. Consulter
+`metrics.json`, `summary.csv`, `raw_summary.csv`, `errors.csv` et `predictions/`.
+Pour une nouvelle séance sans prédictions visibles, lancer
+`.\.venv\Scripts\python.exe -m src.capture_holdout --camera 0` (S pour enregistrer, Q pour quitter).
+Compléter manuellement `ground_truth.csv` dans le dossier créé sous `data/holdout/` avant toute
+inférence. Le format est illustré dans `data/production/ground_truth.example.csv`.
+Garder ces séances séparées de l’entraînement et du réglage des paramètres.
 
 ## 8. Partage des fichiers entre membres
 
@@ -453,7 +461,7 @@ Les datasets, environnements virtuels, poids de modèles et résultats volumineu
 
 ## 10. Tests
 
-Lancer les tests unitaires sans caméra ni poids :
+**54 tests unitaires réussis** lors de la vérification finale. Exécution sans caméra ni poids :
 
 ```bash
 .venv/Scripts/python.exe -m unittest discover -s tests -v
@@ -461,18 +469,7 @@ Lancer les tests unitaires sans caméra ni poids :
 
 Les tests couvrent les mains, les annotations, les doublons, les votes, les changements de carte, les sauvegardes et la libération de la caméra simulée.
 
-## 11. État d'avancement
-
-- [x] Création du projet et du dépôt GitHub
-- [x] Configuration de l'environnement Python et CUDA sur la machine initiale
-- [x] Téléchargement et vérification des chemins du dataset
-- [x] Création de la structure du code
-- [ ] Vérification complète des annotations
-- [ ] Entraînement et comparaison des modèles
-- [ ] Préparation du dataset de production indépendant
-- [ ] Évaluation quantitative
-- [ ] Analyse critique des erreurs
-- [ ] Démonstration et présentation finale
+## 11. Historique du développement
 
 ### Résultats de développement du 29 décembre 2026
 

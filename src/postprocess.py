@@ -1,5 +1,6 @@
 """Pair isolated card corners and check opposite patches on overlapping cards."""
 from src.poker_rules import evaluate_five
+from src.oriented import associate
 
 
 def hand_for(boxes):
@@ -100,6 +101,8 @@ def postprocess(image, boxes, predict_crop, *, review_bottom=False):
             kept[bottom] = first
             decision.update(action="replace_inverted", crop_index=match["top"])
     protected = {i for decision in decisions for i in decision["raw_indices"].values()}
+    if len(kept) > 1:
+        associate(image, kept, decisions, predict_crop, protected)
     pair_fan(image, kept, decisions, protected)
     predictions = list(kept.values())
     return dict(predictions=predictions, hand=hand_for(predictions), decisions=decisions)

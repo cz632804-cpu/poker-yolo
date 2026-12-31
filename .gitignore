@@ -18,3 +18,9 @@ results/
 
 data/public/images/
 data/public/ground_truth.csv
+data/holdout/
+
+# Local evaluation sessions and private presentation
+/data/final_test_*/
+/data/holdout_*/
+/Poker_YOLO_Soutenance_EPF.pptx
